@@ -79,6 +79,27 @@ local-indexer chunks documents, hashes their content to skip unchanged sources, 
 
 Run the test suite with `npm test`.
 
+## Evaluating MCP retrieval
+
+Run `npm run eval` with the default BGE model already cached. Use `npm run eval -- --verbose` to see missed queries. For a quick offline smoke test without a cached model, use `npm run eval -- --hash`. The hash model is only a stand-in for semantic retrieval.
+
+The [benchmark](scripts/evaluate.js) starts a separate stdio MCP server with watching and downloads disabled. It indexes this checkout's `src`, `bin`, `test`, `README.md` and `package.json` in a temporary database for each chunk size and overlap. It leaves the live index and settings alone.
+
+Each row tests eight identifiers and eight questions. The number after the mode is the result limit. The focused rows use keyword search for identifiers and hand-written short hybrid queries for questions. A hit requires the expected text in chunks from the expected file. Use the miss list to check which questions a change helped or hurt.
+
+| Column | Meaning |
+| --- | --- |
+| Symbols and Qs | Lookups with the required evidence in the search response |
+| Reads | Estimated full-file reads if each miss triggers one fallback |
+| Total B | UTF-8 bytes of MCP response text plus those fallback files |
+| Trimmed | Estimated bytes if the client forwards only `sourceId`, `chunkIndex` and `text`, plus the same fallback files |
+| Saved | Reduction for the preceding column compared with opening the correct full file once per lookup |
+| p50 ms | Median search round trip on the running server, excluding indexing and fallback reads |
+
+These are retrieval and context-size estimates. They exclude model tokenization, judgment about when to fall back, and reuse of already-read files. Add representative queries and expected excerpts to the benchmark before generalizing to another workload.
+
+For live use, first check `index_status` for coverage. Search with `apps: ["files"]` and a small limit. If the match needs surrounding context, pass its `sourceId` and a narrow inclusive `startChunk` to `endChunk` range to `get_source`. Check the current file directly when the index is stale, evidence is missing, or exact lines are needed for an edit.
+
 ## License
 
 [MIT](LICENSE)

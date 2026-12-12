@@ -12,6 +12,7 @@
     "watch": "node --no-warnings ./bin/local-indexer.js watch",
     "index": "node --no-warnings ./bin/local-indexer.js index",
     "status": "node --no-warnings ./bin/local-indexer.js status",
+    "eval": "node --no-warnings ./scripts/evaluate.js",
     "test": "node --no-warnings --test test/*.test.js"
   },
   "engines": {

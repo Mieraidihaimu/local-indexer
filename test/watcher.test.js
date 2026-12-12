@@ -15,19 +15,15 @@ test('AppWatcher detects new files and triggers incremental re-index', async () 
   let watcher = null;
   try {
     const notesDir = join(root, 'notes');
+    const otherDir = join(root, 'unrelated');
     mkdirSync(notesDir, { recursive: true });
+    mkdirSync(otherDir);
 
     const config = defaultConfig();
     config.dbPath = join(root, 'index.sqlite');
     config.embedder = 'hash-128';
     config.debounceMs = 100;
-    config.apps.audioCapture.enabled = false;
-    config.apps.marginVoice.enabled = false;
-    config.apps.pagehum.enabled = false;
-    config.apps.til.enabled = false;
-    config.apps.typingPall.enabled = false;
-    config.apps.files.enabled = true;
-    config.apps.files.paths = [notesDir];
+    config.apps.files.paths = [notesDir, join(root, 'missing.md')];
 
     db = new IndexDatabase(config.dbPath);
     const embedder = createEmbedder(config.embedder);
@@ -45,8 +41,11 @@ test('AppWatcher detects new files and triggers incremental re-index', async () 
       onSync: (res, apps) => resolveSync({ res, apps })
     }).start();
 
-    // Wait briefly for chokidar FSEvents readiness before writing
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((resolve, reject) => {
+      watcher.watcher.once('ready', resolve);
+      watcher.watcher.once('error', reject);
+    });
+    assert.ok(!Object.hasOwn(watcher.watcher.getWatched(), otherDir));
     writeFileSync(join(notesDir, 'live-note.md'), '# Live\nWatched output appears automatically.\n');
 
     const { res, apps } = await Promise.race([

@@ -30,12 +30,7 @@ test('MCP stdio server lists tools, searches knowledge, gets sources, and reads 
         dbPath,
         embedder: 'hash-128',
         apps: {
-          audioCapture: { enabled: false },
-          marginVoice: { enabled: false },
-          pagehum: { enabled: false },
-          til: { enabled: false },
-          typingPall: { enabled: false },
-          files: { enabled: true, paths: [notesDir], extensions: ['.md'] }
+          files: { paths: [notesDir] }
         }
       })
     );

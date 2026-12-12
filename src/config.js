@@ -13,7 +13,6 @@ export function expandHome(inputPath) {
 }
 
 export function defaultConfig() {
-  const home = homedir();
   return {
     dbPath: process.env.LOCAL_INDEXER_DB || join(DEFAULT_DATA_DIR, 'index.sqlite'),
     embedder: process.env.LOCAL_INDEXER_EMBEDDER || 'bge-small',
@@ -22,31 +21,27 @@ export function defaultConfig() {
     debounceMs: 750,
     apps: {
       audioCapture: {
-        enabled: true,
-        recordingsDir: join(home, 'Library', 'Application Support', 'Audio Capture', 'Recordings'),
-        searchIndexPath: join(home, 'Library', 'Application Support', 'Audio Capture', 'SearchIndex.sqlite3')
+        enabled: false,
+        recordingsDir: null
       },
       marginVoice: {
-        enabled: true,
-        dbPath: join(home, 'Library', 'Application Support', 'MarginVoice', 'marginvoice.sqlite')
+        enabled: false,
+        dbPath: null
       },
       pagehum: {
-        enabled: true,
-        storePaths: [
-          join(home, 'Library', 'Application Support', 'default.store'),
-          join(home, 'Library', 'Containers', 'com.testing.mier.pagehum', 'Data', 'Library', 'Application Support', 'default.store')
-        ],
+        enabled: false,
+        storePaths: [],
         backupDirs: []
       },
       til: {
-        enabled: true,
-        wranglerD1Dir: join(home, 'Documents', 'Projects', 'til', '.wrangler', 'state', 'v3', 'd1', 'miniflare-D1DatabaseObject'),
-        cliConfigPath: join(home, '.config', 'til', 'config.json'),
+        enabled: false,
+        wranglerD1Dir: null,
+        cliConfigPath: null,
         syncRemote: false
       },
       typingPall: {
-        enabled: true,
-        dbPath: join(home, 'Library', 'Application Support', 'TypingPall', 'TypingPall.sqlite')
+        enabled: false,
+        dbPath: null
       },
       files: {
         enabled: true,
@@ -86,7 +81,6 @@ export function loadConfig(configPath = process.env.LOCAL_INDEXER_CONFIG || DEFA
   const cfg = mergeDeep(defaults, loaded);
   cfg.dbPath = expandHome(cfg.dbPath);
   cfg.apps.audioCapture.recordingsDir = expandHome(cfg.apps.audioCapture.recordingsDir);
-  cfg.apps.audioCapture.searchIndexPath = expandHome(cfg.apps.audioCapture.searchIndexPath);
   cfg.apps.marginVoice.dbPath = expandHome(cfg.apps.marginVoice.dbPath);
   cfg.apps.pagehum.storePaths = (cfg.apps.pagehum.storePaths || []).map(expandHome);
   cfg.apps.pagehum.backupDirs = (cfg.apps.pagehum.backupDirs || []).map(expandHome);

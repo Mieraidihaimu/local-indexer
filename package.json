@@ -1,7 +1,8 @@
 {
   "name": "local-indexer",
   "version": "0.1.0",
-  "description": "Lightweight local file/SQLite watcher, chunker, local embedder, and MCP server for personal macOS apps",
+  "description": "Local keyword and semantic search for files and supported apps, with a CLI and MCP server",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "local-indexer": "./bin/local-indexer.js"

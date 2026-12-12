@@ -112,11 +112,11 @@ function setupFixtures(root) {
   mkdirSync(notesDir, { recursive: true });
   writeFileSync(join(notesDir, 'architecture.md'), '# Indexer\nLocal-first knowledge graph.\n');
 
-  cfg.apps.audioCapture.recordingsDir = join(root, 'audio-capture');
-  cfg.apps.marginVoice.dbPath = mvDbPath;
-  cfg.apps.pagehum.storePaths = [phDbPath];
-  cfg.apps.til.wranglerD1Dir = tilDir;
-  cfg.apps.typingPall.dbPath = tpDbPath;
+  cfg.apps.audioCapture = { enabled: true, recordingsDir: join(root, 'audio-capture') };
+  cfg.apps.marginVoice = { enabled: true, dbPath: mvDbPath };
+  cfg.apps.pagehum = { enabled: true, storePaths: [phDbPath] };
+  cfg.apps.til = { enabled: true, wranglerD1Dir: tilDir };
+  cfg.apps.typingPall = { enabled: true, dbPath: tpDbPath };
   cfg.apps.files.paths = [notesDir];
   return cfg;
 }

@@ -1,5 +1,5 @@
 import { accessSync, constants, existsSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import chokidar from 'chokidar';
 import { COLLECTORS } from './collectors/index.js';
 
@@ -59,7 +59,14 @@ export class AppWatcher {
         stabilityThreshold: 250,
         pollInterval: 100
       },
-      ignored: (p) => p.endsWith('.caf') || p.endsWith('.wav') || p.endsWith('.m4a') || p.endsWith('.DS_Store')
+      ignored: (p) => {
+        if (p.endsWith('.caf') || p.endsWith('.wav') || p.endsWith('.m4a') || p.endsWith('.DS_Store')) {
+          return true;
+        }
+        // A fallback parent is needed to notice a new target. Skip its other children.
+        const abs = resolve(p);
+        return !watchPaths.has(abs) && this.#matchApps(abs).size === 0;
+      }
     });
 
     const handleEvent = (changedPath) => {
@@ -91,7 +98,7 @@ export class AppWatcher {
         absPath === target ||
         absPath === `${target}-wal` ||
         absPath === `${target}-shm` ||
-        absPath.startsWith(`${target}/`)
+        absPath.startsWith(target.endsWith(sep) ? target : target + sep)
       ) {
         matched.add(app);
       }

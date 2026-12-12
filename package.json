@@ -1,0 +1,25 @@
+{
+  "name": "local-indexer",
+  "version": "0.1.0",
+  "description": "Lightweight local file/SQLite watcher, chunker, local embedder, and MCP server for personal macOS apps",
+  "type": "module",
+  "bin": {
+    "local-indexer": "./bin/local-indexer.js"
+  },
+  "scripts": {
+    "start": "node --no-warnings ./bin/local-indexer.js mcp",
+    "watch": "node --no-warnings ./bin/local-indexer.js watch",
+    "index": "node --no-warnings ./bin/local-indexer.js index",
+    "status": "node --no-warnings ./bin/local-indexer.js status",
+    "test": "node --no-warnings --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^3.5.0",
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "chokidar": "^4.0.3",
+    "zod": "^3.24.2"
+  }
+}

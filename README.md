@@ -60,6 +60,8 @@ The server watches configured sources, catches up on startup, and checks for mis
 
 The server also exposes `local-indexer://stats` and `local-indexer://source/{sourceId}` as MCP resources.
 
+For targeted lookups, start with a small result limit to [save context tokens](#token-savings-and-retrieval-benchmark).
+
 ### Search conversation history
 
 Run `npm run doctor` or call `index_doctor` to find existing transcript paths. Enable the collector in your config and select the files or directories you want to index.
@@ -133,9 +135,22 @@ local-indexer chunks documents, hashes their content to skip unchanged sources, 
 
 Run the test suite with `npm test`.
 
-## Evaluating MCP retrieval
+## Token savings and retrieval benchmark
 
-Run `npm run eval` with the default BGE model already cached. Use `npm run eval -- --verbose` to see missed queries. For a quick offline smoke test without a cached model, use `npm run eval -- --hash`. The hash model is only a stand-in for semantic retrieval.
+Check coverage with `index_status`. For file lookups, call `search_knowledge` with `apps: ["files"]`, a specific query, and `limit: 2` to bring matching chunks into context. If a result needs surrounding text, pass its `sourceId` and a narrow inclusive `startChunk` and `endChunk` range to `get_source`. Read the current file when the index is stale, evidence is missing, or an edit needs exact lines.
+
+Across 16 lookups in this repository, hybrid search with `limit: 2` used **about 19% fewer retrieval tokens** than full-file reads, including a full-file fallback on each miss. The run used the default BGE embedder and 900-character chunks with 140 characters of overlap.
+
+| Retrieval strategy | Full-file reads | Retrieval tokens | Change vs. full files |
+| --- | ---: | ---: | ---: |
+| Open the correct full file for every lookup | 16 | ~28,600 | — |
+| Hybrid, `limit: 2` | 6 | ~23,300 | 19% fewer |
+| Focused queries, `limit: 2` | 5 | ~25,000 | 13% fewer |
+| Hybrid, default `limit: 8` | 4 | ~59,900 | 110% more |
+
+### Reproduce the benchmark
+
+Run `npm run eval -- --tokens --verbose` with the default BGE model already cached. Omit `--verbose` to hide missed queries and omit `--tokens` to measure UTF-8 bytes. For an offline smoke test without a cached model, add `--hash` to use the test embedder.
 
 The [benchmark](scripts/evaluate.js) starts a separate stdio MCP server with watching and downloads disabled. It indexes this checkout's `src`, `bin`, `test`, `README.md` and `package.json` in a temporary database for each chunk size and overlap. It leaves the live index and settings alone.
 
@@ -144,15 +159,13 @@ Each row tests eight identifiers and eight questions. The number after the mode 
 | Column | Meaning |
 | --- | --- |
 | Symbols and Qs | Lookups with the required evidence in the search response |
-| Reads | Estimated full-file reads if each miss triggers one fallback |
-| Total B | UTF-8 bytes of MCP response text plus those fallback files |
-| Trimmed | Estimated bytes if the client forwards only `sourceId`, `chunkIndex` and `text`, plus the same fallback files |
+| Reads | Full-file fallbacks, one per missed lookup |
+| Total T or Total B | Tokens or bytes of raw MCP response text plus the fallback files |
+| Trimmed | Estimated size if the client forwards only `sourceId`, `chunkIndex` and `text`, plus the same fallback files |
 | Saved | Reduction for the preceding column compared with opening the correct full file once per lookup |
 | p50 ms | Median search round trip on the running server, excluding indexing and fallback reads |
 
-These are retrieval and context-size estimates. They exclude model tokenization, judgment about when to fall back, and reuse of already-read files. Add representative queries and expected excerpts to the benchmark before generalizing to another workload.
-
-For live use, first check `index_status` for coverage. Search with `apps: ["files"]` and a small limit. If the match needs surrounding context, pass its `sourceId` and a narrow inclusive `startChunk` to `endChunk` range to `get_source`. Check the current file directly when the index is stale, evidence is missing, or exact lines are needed for an edit.
+Token mode counts each response and full file locally with the `o200k_base` tokenizer. The totals exclude prompts, tool definitions, call arguments, and client message framing. The benchmark uses the answer key to decide when to fall back and counts every file read even when lookups revisit the same file. Savings vary with the tokenizer, files, and search workload.
 
 ## License
 

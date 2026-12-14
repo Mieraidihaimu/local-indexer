@@ -75,7 +75,7 @@ function collectBriefChunks(brief) {
   return chunks;
 }
 
-export function collectAudioCapture(appConfig, globalConfig) {
+export function collectAudioCapture(appConfig, globalConfig, reportIssue = () => {}) {
   if (!appConfig?.enabled) return [];
   const dir = appConfig.recordingsDir;
   if (!dir || !existsSync(dir)) return [];
@@ -85,6 +85,7 @@ export function collectAudioCapture(appConfig, globalConfig) {
   try {
     sessionDirs = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory());
   } catch {
+    reportIssue('directory_read_failed', dir);
     return [];
   }
 
@@ -148,6 +149,7 @@ export function collectAudioCapture(appConfig, globalConfig) {
           });
         }
       } catch (err) {
+        reportIssue('file_read_failed', briefPath);
         console.error(`[local-indexer] audio-capture brief parse error (${briefPath}): ${err.message}`);
       }
     }
@@ -190,6 +192,7 @@ export function collectAudioCapture(appConfig, globalConfig) {
           });
         }
       } catch (err) {
+        reportIssue('file_read_failed', scratchpadPath);
         console.error(`[local-indexer] audio-capture scratchpad parse error (${scratchpadPath}): ${err.message}`);
       }
     }
@@ -250,6 +253,7 @@ export function collectAudioCapture(appConfig, globalConfig) {
           });
         }
       } catch (err) {
+        reportIssue('file_read_failed', bookmarksPath);
         console.error(`[local-indexer] audio-capture bookmarks parse error (${bookmarksPath}): ${err.message}`);
       }
     }

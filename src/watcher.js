@@ -24,6 +24,7 @@ export class AppWatcher {
     this.watcher = null;
     this.pendingApps = new Set();
     this.timer = null;
+    this.reconcileTimer = null;
     this.targetMap = [];
   }
 
@@ -36,21 +37,23 @@ export class AppWatcher {
       for (const target of targets) {
         const abs = resolve(target);
         this.targetMap.push({ app: collector.app, target: abs });
-        if (existsSync(abs) && isReadable(abs)) {
-          watchPaths.add(abs);
-        } else if (!existsSync(abs)) {
-          // Watch existing parent directory if the DB hasn't been created yet.
-          const parent = dirname(abs);
-          if (existsSync(parent) && isReadable(parent)) {
-            watchPaths.add(parent);
-          }
+        let closest = abs;
+        while (!existsSync(closest) && dirname(closest) !== closest) {
+          closest = dirname(closest);
         }
+        if (isReadable(closest)) watchPaths.add(closest);
       }
     }
 
-    if (watchPaths.size === 0) {
-      return this;
+    const reconcileMs = this.config.reconcileMs ?? 300_000;
+    if (reconcileMs > 0 && this.targetMap.length) {
+      this.reconcileTimer = setInterval(() => {
+        for (const { app } of this.targetMap) this.pendingApps.add(app);
+        if (!this.timer) this.#scheduleFlush();
+      }, reconcileMs);
+      this.reconcileTimer.unref();
     }
+    if (!watchPaths.size) return this;
 
     this.watcher = chokidar.watch([...watchPaths], {
       ignoreInitial: true,
@@ -65,7 +68,8 @@ export class AppWatcher {
         }
         // A fallback parent is needed to notice a new target. Skip its other children.
         const abs = resolve(p);
-        return !watchPaths.has(abs) && this.#matchApps(abs).size === 0;
+        return !watchPaths.has(abs) && this.#matchApps(abs).size === 0
+          && !this.targetMap.some(({ target }) => target.startsWith(abs + sep));
       }
     });
 
@@ -82,8 +86,10 @@ export class AppWatcher {
 
     this.watcher
       .on('add', handleEvent)
+      .on('addDir', handleEvent)
       .on('change', handleEvent)
       .on('unlink', handleEvent)
+      .on('unlinkDir', handleEvent)
       .on('error', (err) => {
         console.error(`[local-indexer] watcher error: ${err.message}`);
       });
@@ -123,6 +129,8 @@ export class AppWatcher {
   }
 
   async stop() {
+    clearInterval(this.reconcileTimer);
+    this.reconcileTimer = null;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;

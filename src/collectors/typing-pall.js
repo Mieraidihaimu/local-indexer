@@ -10,11 +10,14 @@ function makeTitle(text, pk) {
   return firstLine.length > 76 ? firstLine.slice(0, 73) + '...' : firstLine;
 }
 
-export function collectTypingPall(appConfig, globalConfig) {
+export function collectTypingPall(appConfig, globalConfig, reportIssue = () => {}) {
   if (!appConfig?.enabled || !appConfig.dbPath) return [];
 
   const rows = withReadonlySqlite(appConfig.dbPath, (db) => {
-    if (!tableExists(db, 'ZITEM')) return [];
+    if (!tableExists(db, 'ZITEM')) {
+      reportIssue('unexpected_database_schema', appConfig.dbPath);
+      return [];
+    }
     return db
       .prepare('SELECT Z_PK, ZTIMESTAMP, ZTEXT, ZLANGUAGE FROM ZITEM ORDER BY Z_PK ASC')
       .all();

@@ -19,7 +19,7 @@ export function withReadonlySqlite(dbPath, fn) {
     } finally {
       db.close();
     }
-  } catch (openErr) {
+  } catch {
     const tempDir = mkdtempSync(join(tmpdir(), 'local-indexer-sqlite-'));
     const tempDb = join(tempDir, basename(dbPath));
     try {
@@ -35,13 +35,6 @@ export function withReadonlySqlite(dbPath, fn) {
       } finally {
         db.close();
       }
-    } catch (copyErr) {
-      const code = copyErr?.code || openErr?.code;
-      if (code === 'EPERM' || code === 'EACCES') {
-        console.error(`[local-indexer] skipping protected SQLite (${dbPath}): ${code}`);
-        return null;
-      }
-      throw copyErr;
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

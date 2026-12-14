@@ -17,12 +17,19 @@ test('MCP stdio server lists tools, searches knowledge, gets sources, and reads 
     const notesDir = join(root, 'notes');
     const dbPath = join(root, 'index.sqlite');
     const configPath = join(root, 'config.json');
+    const transcriptPath = join(root, 'conversation.json');
     const fs = await import('node:fs');
     fs.mkdirSync(notesDir, { recursive: true });
     writeFileSync(
       join(notesDir, 'mcp-guide.md'),
       '# MCP Design\nModel Context Protocol exposes tools and resources over stdio.\n\n## Security\nLocal indexes keep personal transcripts private.\n'
     );
+    writeFileSync(transcriptPath, JSON.stringify({
+      id: 'mcp-test-thread',
+      harness: 'example-agent',
+      project: 'indexer',
+      messages: [{ role: 'assistant', text: 'Use a transcript fixture to verify history.' }]
+    }));
 
     writeFileSync(
       configPath,
@@ -30,7 +37,8 @@ test('MCP stdio server lists tools, searches knowledge, gets sources, and reads 
         dbPath,
         embedder: 'hash-128',
         apps: {
-          files: { paths: [notesDir] }
+          files: { paths: [notesDir] },
+          conversations: { enabled: true, inputs: [{ format: 'portable', path: transcriptPath }] }
         }
       })
     );
@@ -47,19 +55,36 @@ test('MCP stdio server lists tools, searches knowledge, gets sources, and reads 
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
       'get_source',
+      'index_doctor',
       'index_status',
       'list_recent',
       'reindex_now',
       'search_knowledge'
     ]);
 
+    const before = await client.callTool({
+      name: 'search_knowledge',
+      arguments: { query: 'transcript fixture', apps: ['conversations'] }
+    });
+    assert.equal(JSON.parse(before.content[0].text).diagnostic.reason, 'empty_index');
+
     const reindexRes = await client.callTool({ name: 'reindex_now', arguments: {} });
     const reindexJson = JSON.parse(reindexRes.content[0].text);
-    assert.equal(reindexJson.indexed, 1);
+    assert.equal(reindexJson.indexed, 2);
+
+    const doctor = await client.callTool({ name: 'index_doctor', arguments: {} });
+    const health = JSON.parse(doctor.content[0].text);
+    assert.equal(health.coverage.find(({ app }) => app === 'conversations').sourceCount, 1);
+
+    const conversation = await client.callTool({
+      name: 'search_knowledge',
+      arguments: { query: 'transcript fixture', apps: ['conversations'], mode: 'keyword' }
+    });
+    assert.equal(JSON.parse(conversation.content[0].text).results[0].metadata.threadId, 'mcp-test-thread');
 
     const searchRes = await client.callTool({
       name: 'search_knowledge',
-      arguments: { query: 'personal transcripts private', mode: 'hybrid', limit: 3 }
+      arguments: { query: 'personal transcripts private', apps: ['files'], mode: 'hybrid', limit: 3 }
     });
     const searchJson = JSON.parse(searchRes.content[0].text);
     assert.ok(searchJson.count >= 1);
@@ -76,7 +101,7 @@ test('MCP stdio server lists tools, searches knowledge, gets sources, and reads 
 
     const statsRes = await client.readResource({ uri: 'local-indexer://stats' });
     const statsJson = JSON.parse(statsRes.contents[0].text);
-    assert.equal(statsJson.totalSources, 1);
+    assert.equal(statsJson.totalSources, 2);
   } finally {
     if (client) await client.close();
     rmSync(root, { recursive: true, force: true });

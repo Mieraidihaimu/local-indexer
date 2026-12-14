@@ -1,12 +1,12 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { COLLECTORS } from './collectors/index.js';
+import { APP_NAMES, COLLECTORS } from './collectors/index.js';
 import { AppWatcher } from './watcher.js';
 
-const APP_NAMES = COLLECTORS.map((c) => c.app);
+const AppName = z.enum(APP_NAMES);
 
-export function createMcpServer({ db, embedder, indexer, config }) {
+export function createMcpServer({ db, indexer, config }) {
   const server = new McpServer({
     name: 'local-indexer',
     version: '0.1.0'
@@ -17,11 +17,11 @@ export function createMcpServer({ db, embedder, indexer, config }) {
     {
       title: 'Search Local App Knowledge',
       description:
-        'Hybrid semantic + keyword (BM25 + local vector) search across local outputs from Audio Capture, MarginVoice, PageHum, TIL, TypingPall, and watched files.',
+        'Search indexed local files, apps, and opted-in agent conversations. Filter with apps: ["conversations"] and tags such as "claude-code", "antigravity", or "codex".',
       inputSchema: {
         query: z.string().min(1).describe('Natural language query or keywords to search for'),
         apps: z
-          .array(z.enum(['audio-capture', 'margin-voice', 'pagehum', 'til', 'typing-pall', 'files']))
+          .array(AppName)
           .optional()
           .describe('Optional filter by app name(s)'),
         tags: z.array(z.string()).optional().describe('Optional tag filters (case-insensitive)'),
@@ -35,10 +35,8 @@ export function createMcpServer({ db, embedder, indexer, config }) {
       }
     },
     async ({ query, apps, tags, after, before, mode, limit }) => {
-      const queryEmbedding = mode === 'keyword' ? null : await embedder.embedQuery(query);
-      const results = db.search({
+      const response = await indexer.search({
         query,
-        queryEmbedding,
         apps,
         tags,
         after,
@@ -51,16 +49,7 @@ export function createMcpServer({ db, embedder, indexer, config }) {
         content: [
           {
             type: 'text',
-            text: JSON.stringify(
-              {
-                query,
-                mode,
-                count: results.length,
-                results
-              },
-              null,
-              2
-            )
+            text: JSON.stringify(response, null, 2)
           }
         ]
       };
@@ -111,9 +100,7 @@ export function createMcpServer({ db, embedder, indexer, config }) {
       title: 'List Recent App Outputs',
       description: 'List recently created or updated items indexed from local apps.',
       inputSchema: {
-        app: z
-          .enum(['audio-capture', 'margin-voice', 'pagehum', 'til', 'typing-pall', 'files'])
-          .optional()
+        app: AppName.optional()
           .describe('Optional filter to a single app'),
         limit: z.number().int().min(1).max(50).default(15).describe('Maximum items to return')
       }
@@ -155,13 +142,26 @@ export function createMcpServer({ db, embedder, indexer, config }) {
   );
 
   server.registerTool(
+    'index_doctor',
+    {
+      title: 'Diagnose Index Health',
+      description: 'Report index coverage and scan issues, and suggest available local app and conversation paths.',
+      annotations: { readOnlyHint: true },
+      inputSchema: {}
+    },
+    async () => ({
+      content: [{ type: 'text', text: JSON.stringify(indexer.health({ discover: true }), null, 2) }]
+    })
+  );
+
+  server.registerTool(
     'reindex_now',
     {
       title: 'Reindex Local Apps',
       description: 'Run an incremental (or full) scan across configured local app outputs right now.',
       inputSchema: {
         apps: z
-          .array(z.enum(['audio-capture', 'margin-voice', 'pagehum', 'til', 'typing-pall', 'files']))
+          .array(AppName)
           .optional()
           .describe('Optional subset of apps to reindex'),
         full: z.boolean().default(false).describe('If true, re-embeds every source in the selected apps (all apps by default)')
@@ -218,12 +218,13 @@ export function createMcpServer({ db, embedder, indexer, config }) {
   return server;
 }
 
-export async function startMcpStdioServer({ db, embedder, indexer, config, watch = true }) {
-  const server = createMcpServer({ db, embedder, indexer, config });
+export async function startMcpStdioServer({ db, indexer, config, watch = true }) {
+  const server = createMcpServer({ db, indexer, config });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 
   let watcher = null;
+  let catchUp = null;
   if (watch) {
     watcher = new AppWatcher({
       config,
@@ -238,7 +239,7 @@ export async function startMcpStdioServer({ db, embedder, indexer, config, watch
     }).start();
 
     // Run a background incremental catch-up after MCP handshake completes.
-    setTimeout(() => {
+    catchUp = setTimeout(() => {
       indexer.sync().catch((err) => {
         console.error(`[local-indexer] background catch-up sync error: ${err.message}`);
       });
@@ -246,6 +247,7 @@ export async function startMcpStdioServer({ db, embedder, indexer, config, watch
   }
 
   const shutdown = async () => {
+    clearTimeout(catchUp);
     if (watcher) await watcher.stop();
     await server.close();
     db.close();

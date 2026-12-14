@@ -22,7 +22,7 @@ const cases = [
   ['skip large files size', 'How big can a file be before it is skipped?', 'src/collectors/files.js', 'stat.size > 5 * 1024 * 1024'],
   ['default config chunk size overlap', 'What are the default chunk size and overlap?', 'src/config.js', 'chunkSize: 900', 'chunkOverlap: 140'],
   ['semantic keyword rank fusion', 'How are semantic and keyword ranks combined?', 'src/db.js', 'score = vecPart + ftsPart + simBoost'],
-  ['embedder changed reindex', 'What happens when the embedding model changes?', 'src/collectors/index.js', 'if (embedderChanged)', 'this.db.clearAll()'],
+  ['embedder changed reindex', 'What happens when the embedding model changes?', 'src/collectors/index.js', 'const modelChanged = previousModel && previousModel !== this.embedder.id', 'computeSourceHash(source, this.embedder.id)'],
   ['locked SQLite read', 'How do we read a locked SQLite database?', 'src/collectors/sqlite-reader.js', "['-wal', '-shm']"],
   ['watcher debounce delay', 'How long does the watcher debounce changes?', 'src/watcher.js', 'this.config.debounceMs ?? 750'],
   ['disable indexing startup', 'How do I turn off automatic indexing on startup?', 'README.md', '--no-watch'],

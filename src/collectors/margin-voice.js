@@ -12,14 +12,17 @@ function toIso(val) {
   return Number.isNaN(d.getTime()) ? s : d.toISOString();
 }
 
-export function collectMarginVoice(appConfig, globalConfig) {
+export function collectMarginVoice(appConfig, globalConfig, reportIssue = () => {}) {
   if (!appConfig?.enabled || !appConfig.dbPath) return [];
 
   const result = withReadonlySqlite(appConfig.dbPath, (db) => {
     const sources = [];
+    const hasSessions = tableExists(db, 'thinking_sessions') && tableExists(db, 'voice_takes');
+    const hasDocuments = tableExists(db, 'documents');
+    if (!hasSessions && !hasDocuments) reportIssue('unexpected_database_schema', appConfig.dbPath);
 
     // 1. Thinking sessions + voice takes
-    if (tableExists(db, 'thinking_sessions') && tableExists(db, 'voice_takes')) {
+    if (hasSessions) {
       const sessions = db
         .prepare('SELECT * FROM thinking_sessions ORDER BY createdAt DESC')
         .all();
@@ -89,7 +92,7 @@ export function collectMarginVoice(appConfig, globalConfig) {
     }
 
     // 2. Documents + anchored voice margin notes
-    if (tableExists(db, 'documents')) {
+    if (hasDocuments) {
       const docs = db.prepare('SELECT * FROM documents ORDER BY updatedAt DESC').all();
       const notesStmt = tableExists(db, 'notes') && tableExists(db, 'anchors')
         ? db.prepare(`

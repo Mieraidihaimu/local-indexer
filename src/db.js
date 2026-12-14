@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { bufferToFloat32, dotProduct, float32ToBuffer } from './embedder.js';
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 
 function buildFtsQuery(rawQuery) {
   const tokens = (rawQuery || '')
@@ -15,15 +15,16 @@ function buildFtsQuery(rawQuery) {
 }
 
 export class IndexDatabase {
-  constructor(dbPath) {
+  constructor(dbPath, { includeConversations = true } = {}) {
     this.dbPath = dbPath;
+    this.includeConversations = includeConversations;
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
-    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.#initSchema();
   }
 
@@ -44,6 +45,7 @@ export class IndexDatabase {
         tags_json TEXT NOT NULL DEFAULT '[]',
         metadata_json TEXT NOT NULL DEFAULT '{}',
         content_hash TEXT NOT NULL,
+        embedding_model TEXT,
         created_at TEXT,
         updated_at TEXT,
         indexed_at TEXT NOT NULL
@@ -79,10 +81,20 @@ export class IndexDatabase {
       );
     `);
 
-    const upsertMeta = this.db.prepare(
-      'INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)'
-    );
-    upsertMeta.run('schema_version', SCHEMA_VERSION);
+    if (this.getMeta('schema_version') === SCHEMA_VERSION) return;
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const columns = this.db.prepare('PRAGMA table_info(sources)').all();
+      if (!columns.some(({ name }) => name === 'embedding_model')) {
+        this.db.exec('ALTER TABLE sources ADD COLUMN embedding_model TEXT;');
+        this.db.prepare('UPDATE sources SET embedding_model = ?').run(this.getMeta('embedder'));
+      }
+      this.setMeta('schema_version', SCHEMA_VERSION);
+      this.db.exec('COMMIT;');
+    } catch (error) {
+      this.db.exec('ROLLBACK;');
+      throw error;
+    }
   }
 
   getMeta(key) {
@@ -94,10 +106,6 @@ export class IndexDatabase {
     this.db.prepare(
       'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
     ).run(key, String(value));
-  }
-
-  clearAll() {
-    this.db.exec('BEGIN IMMEDIATE; DELETE FROM chunks_fts; DELETE FROM chunks; DELETE FROM sources; COMMIT;');
   }
 
   getSourceHashesForApp(app) {
@@ -123,8 +131,8 @@ export class IndexDatabase {
         .prepare(`
           INSERT INTO sources (
             source_id, app, kind, path, title, url, tags_json, metadata_json,
-            content_hash, created_at, updated_at, indexed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            content_hash, embedding_model, created_at, updated_at, indexed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(source_id) DO UPDATE SET
             app = excluded.app,
             kind = excluded.kind,
@@ -134,6 +142,7 @@ export class IndexDatabase {
             tags_json = excluded.tags_json,
             metadata_json = excluded.metadata_json,
             content_hash = excluded.content_hash,
+            embedding_model = excluded.embedding_model,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at,
             indexed_at = excluded.indexed_at
@@ -148,6 +157,7 @@ export class IndexDatabase {
           tagsJson,
           metadataJson,
           source.contentHash,
+          source.embeddingModel || null,
           source.createdAt || null,
           source.updatedAt || null,
           now
@@ -198,28 +208,45 @@ export class IndexDatabase {
     }
   }
 
-  deleteSource(sourceId) {
+  deleteSource(sourceId, expectedHash) {
     this.db.exec('BEGIN IMMEDIATE;');
     try {
-      this.db.prepare('DELETE FROM chunks_fts WHERE source_id = ?').run(sourceId);
-      this.db.prepare('DELETE FROM sources WHERE source_id = ?').run(sourceId);
+      const deleted = expectedHash === undefined
+        ? this.db.prepare('DELETE FROM sources WHERE source_id = ?').run(sourceId)
+        : this.db.prepare('DELETE FROM sources WHERE source_id = ? AND content_hash = ?').run(sourceId, expectedHash);
+      if (deleted.changes) this.db.prepare('DELETE FROM chunks_fts WHERE source_id = ?').run(sourceId);
       this.db.exec('COMMIT;');
+      return Boolean(deleted.changes);
     } catch (err) {
       this.db.exec('ROLLBACK;');
       throw err;
     }
   }
 
-  search({ query, queryEmbedding = null, apps = null, tags = null, after = null, before = null, mode = 'hybrid', limit = 10 }) {
-    const safeLimit = Math.max(1, Math.min(50, Number(limit) || 10));
-    const conditions = [];
+  #appScope(apps) {
+    const conditions = this.includeConversations ? [] : ["s.app <> 'conversations'"];
     const params = [];
-
     if (Array.isArray(apps) && apps.length > 0) {
       const placeholders = apps.map(() => '?').join(', ');
       conditions.push(`s.app IN (${placeholders})`);
       params.push(...apps);
     }
+    return { conditions, params };
+  }
+
+  hasSources(apps, embeddingModel) {
+    const { conditions, params } = this.#appScope(apps);
+    if (embeddingModel) {
+      conditions.push('s.embedding_model = ?');
+      params.push(embeddingModel);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    return Boolean(this.db.prepare(`SELECT 1 FROM sources s ${where} LIMIT 1`).get(...params));
+  }
+
+  search({ query, queryEmbedding = null, embeddingModel = null, apps = null, tags = null, after = null, before = null, mode = 'hybrid', limit = 10 }) {
+    const safeLimit = Math.max(1, Math.min(50, Number(limit) || 10));
+    const { conditions, params } = this.#appScope(apps);
     if (after) {
       conditions.push(`COALESCE(s.updated_at, s.created_at) >= ?`);
       params.push(after);
@@ -248,6 +275,7 @@ export class IndexDatabase {
           s.url,
           s.tags_json,
           s.metadata_json,
+          s.embedding_model,
           s.created_at,
           s.updated_at
         FROM chunks c
@@ -282,14 +310,14 @@ export class IndexDatabase {
           FROM chunks_fts
           WHERE chunks_fts MATCH ?
           ORDER BY rank ASC
-          LIMIT ?
         `)
-        .all(ftsQuery, Math.max(50, safeLimit * 5));
+        .iterate(ftsQuery);
       let idx = 0;
       for (const fr of ftsRows) {
         if (candidateMap.has(fr.chunk_id)) {
           ftsRanks.set(fr.chunk_id, { rank: idx + 1, bm25: fr.rank });
           idx++;
+          if (idx >= Math.max(50, safeLimit * 5)) break;
         }
       }
     }
@@ -299,6 +327,7 @@ export class IndexDatabase {
     if (queryEmbedding && (mode === 'hybrid' || mode === 'semantic')) {
       const scored = [];
       for (const [chunkId, row] of candidateMap.entries()) {
+        if (embeddingModel && row.embedding_model !== embeddingModel) continue;
         const emb = bufferToFloat32(row.embedding);
         if (!emb) continue;
         const sim = dotProduct(queryEmbedding, emb);
@@ -361,12 +390,13 @@ export class IndexDatabase {
   }
 
   getSource(sourceIdOrPrefix) {
+    const scope = this.includeConversations ? '' : "AND app <> 'conversations'";
     let source = this.db
-      .prepare('SELECT * FROM sources WHERE source_id = ?')
+      .prepare(`SELECT * FROM sources WHERE source_id = ? ${scope}`)
       .get(sourceIdOrPrefix);
     if (!source) {
       source = this.db
-        .prepare('SELECT * FROM sources WHERE source_id LIKE ? ORDER BY updated_at DESC LIMIT 1')
+        .prepare(`SELECT * FROM sources WHERE source_id LIKE ? ${scope} ORDER BY updated_at DESC LIMIT 1`)
         .get(`%${sourceIdOrPrefix}%`);
     }
     if (!source) return null;
@@ -398,8 +428,8 @@ export class IndexDatabase {
 
   listRecent({ app = null, limit = 20 } = {}) {
     const safeLimit = Math.max(1, Math.min(100, Number(limit) || 20));
-    const where = app ? 'WHERE s.app = ?' : '';
-    const params = app ? [app, safeLimit] : [safeLimit];
+    const { conditions, params } = this.#appScope(app ? [app] : null);
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const rows = this.db
       .prepare(`
         SELECT
@@ -414,7 +444,7 @@ export class IndexDatabase {
         ORDER BY COALESCE(s.updated_at, s.created_at, s.indexed_at) DESC
         LIMIT ?
       `)
-      .all(...params);
+      .all(...params, safeLimit);
 
     return rows.map((r) => ({
       sourceId: r.source_id,
@@ -433,6 +463,7 @@ export class IndexDatabase {
   }
 
   getStats() {
+    const where = this.includeConversations ? '' : "WHERE s.app <> 'conversations'";
     const byApp = this.db
       .prepare(`
         SELECT
@@ -443,6 +474,7 @@ export class IndexDatabase {
           MAX(s.indexed_at) AS last_indexed_at
         FROM sources s
         LEFT JOIN chunks c ON c.source_id = s.source_id
+        ${where}
         GROUP BY s.app
         ORDER BY s.app ASC
       `)
@@ -456,6 +488,7 @@ export class IndexDatabase {
           COALESCE(SUM(c.char_count), 0) AS total_chars
         FROM sources s
         LEFT JOIN chunks c ON c.source_id = s.source_id
+        ${where}
       `)
       .get();
 

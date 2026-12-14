@@ -28,7 +28,7 @@ function walkFiles(targetPath, extensions, out = []) {
   return out;
 }
 
-export function collectFiles(appConfig, globalConfig) {
+export function collectFiles(appConfig, globalConfig, reportIssue = () => {}) {
   if (!appConfig?.enabled || !Array.isArray(appConfig.paths) || !appConfig.paths.length) {
     return [];
   }
@@ -74,6 +74,7 @@ export function collectFiles(appConfig, globalConfig) {
         chunks
       });
     } catch (err) {
+      reportIssue('file_read_failed', filePath);
       console.error(`[local-indexer] file read error (${filePath}): ${err.message}`);
     }
   }

@@ -3,7 +3,7 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IndexerService } from '../src/collectors/index.js';
-import { ensureConfigFile, loadConfig } from '../src/config.js';
+import { ensureConfigFile, expandHome, loadConfig } from '../src/config.js';
 import { IndexDatabase } from '../src/db.js';
 import { createEmbedder } from '../src/embedder.js';
 import { startMcpStdioServer } from '../src/mcp-server.js';
@@ -52,9 +52,10 @@ Usage:
   local-indexer get <sourceId>                       Print full reconstructed source
   local-indexer recent [--app <name>] [--limit 15]   List recently indexed items
   local-indexer status                               Show DB counts, embedder & watched paths
+  local-indexer doctor                               Diagnose index coverage and suggest conversation inputs
   local-indexer mcp [--no-watch]                     Start MCP stdio server
   local-indexer init-config                          Write default config to ~/.config/local-indexer/config.json
-  local-indexer print-mcp-config                     Print MCP JSON / TOML snippets
+  local-indexer print-mcp-config [--format json|toml] Print stdio setup for your MCP client
 `);
 }
 
@@ -73,30 +74,27 @@ async function main() {
 
   if (cmd === 'print-mcp-config') {
     const binPath = resolve(PROJECT_ROOT, 'bin', 'local-indexer.js');
-    console.log('=== JSON (Antigravity ~/.gemini/config/mcp_config.json / Claude / Cursor) ===');
-    console.log(
-      JSON.stringify(
-        {
-          mcpServers: {
-            'local-indexer': {
-              command: process.execPath,
-              args: ['--no-warnings', binPath, 'mcp']
-            }
-          }
-        },
-        null,
-        2
-      )
-    );
-    console.log('\n=== TOML (Codex ~/.codex/config.toml) ===');
-    console.log(`[mcp_servers.local-indexer]
-command = "${process.execPath}"
-args = ["--no-warnings", "${binPath}", "mcp"]`);
+    if (flags.format !== undefined && !['json', 'toml'].includes(flags.format)) {
+      throw new Error('print-mcp-config --format expects json or toml');
+    }
+    const command = process.execPath;
+    const args = ['--no-warnings', binPath, 'mcp'];
+    if (flags.config) args.push('--config', expandHome(flags.config));
+    if (!flags.format) console.log('=== JSON (Antigravity, Claude, and other stdio MCP clients) ===');
+    if (flags.format !== 'toml') {
+      console.log(JSON.stringify({ mcpServers: { 'local-indexer': { command, args } } }, null, 2));
+    }
+    if (!flags.format) console.log('\n=== TOML (Codex ~/.codex/config.toml) ===');
+    if (flags.format !== 'json') {
+      console.log(`[mcp_servers.local-indexer]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}`);
+    }
     return;
   }
 
   const config = loadConfig(flags.config);
-  const db = new IndexDatabase(config.dbPath);
+  const db = new IndexDatabase(config.dbPath, {
+    includeConversations: config.apps.conversations.enabled === true
+  });
   const embedder = createEmbedder(flags.embedder || config.embedder);
   const indexer = new IndexerService({ db, embedder, config });
 
@@ -143,16 +141,14 @@ args = ["--no-warnings", "${binPath}", "mcp"]`);
       return;
     }
     const mode = flags.mode || 'hybrid';
-    const queryEmbedding = mode === 'keyword' ? null : await embedder.embedQuery(query);
-    const results = db.search({
+    const result = await indexer.search({
       query,
-      queryEmbedding,
       apps: toArray(flags.app),
       tags: toArray(flags.tag),
       mode,
       limit: Number(flags.limit) || 8
     });
-    console.log(JSON.stringify({ query, mode, count: results.length, results }, null, 2));
+    console.log(JSON.stringify(result, null, 2));
     db.close();
     return;
   }
@@ -190,10 +186,15 @@ args = ["--no-warnings", "${binPath}", "mcp"]`);
     return;
   }
 
+  if (cmd === 'doctor') {
+    console.log(JSON.stringify(indexer.health({ discover: true }), null, 2));
+    db.close();
+    return;
+  }
+
   if (cmd === 'mcp') {
     await startMcpStdioServer({
       db,
-      embedder,
       indexer,
       config,
       watch: !flags['no-watch']

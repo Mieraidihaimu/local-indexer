@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { chunkPlainText } from '../chunker.js';
 import { appleTimestampToIso, tableExists, withReadonlySqlite } from './sqlite-reader.js';
 
-export function collectPagehum(appConfig, globalConfig) {
+export function collectPagehum(appConfig, globalConfig, reportIssue = () => {}) {
   if (!appConfig?.enabled) return [];
   const sources = [];
   const seenIds = new Set();
@@ -12,7 +12,10 @@ export function collectPagehum(appConfig, globalConfig) {
   for (const storePath of appConfig.storePaths || []) {
     if (!storePath || !existsSync(storePath)) continue;
     const rows = withReadonlySqlite(storePath, (db) => {
-      if (!tableExists(db, 'ZPLAYLISTITEM')) return [];
+      if (!tableExists(db, 'ZPLAYLISTITEM')) {
+        reportIssue('unexpected_database_schema', storePath);
+        return [];
+      }
       return db
         .prepare(`
           SELECT Z_PK, ZTITLE, ZSOURCETYPE, ZSOURCEURL, ZSTATUS, ZISFAVORITE,
@@ -72,6 +75,7 @@ export function collectPagehum(appConfig, globalConfig) {
     try {
       entries = readdirSync(dir, { withFileTypes: true });
     } catch {
+      reportIssue('directory_read_failed', dir);
       continue;
     }
     for (const entry of entries) {
@@ -117,6 +121,7 @@ export function collectPagehum(appConfig, globalConfig) {
           });
         }
       } catch (err) {
+        reportIssue('file_read_failed', filePath);
         console.error(`[local-indexer] pagehum backup parse error (${filePath}): ${err.message}`);
       }
     }

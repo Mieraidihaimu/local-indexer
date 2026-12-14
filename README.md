@@ -1,6 +1,6 @@
 # local-indexer
 
-Search the Markdown, text, and JSON files you choose to index. local-indexer combines keyword and semantic search, runs embeddings locally, and serves results through a command-line interface and a stdio MCP server.
+Search local files, app outputs, and opted-in agent conversations. local-indexer combines keyword and semantic search, runs embeddings locally, and serves results through a command-line interface and a stdio MCP server.
 
 ## Quick start
 
@@ -33,13 +33,21 @@ Run `npm run watch` to update the index when files change. Run `npm run status` 
 
 ## MCP setup
 
-Run this from the checkout and copy the generated JSON or TOML snippet into your MCP client's configuration. The snippet includes absolute paths to Node and the server.
+The same local stdio server connects to Codex, Claude Code, Antigravity, and other MCP clients. Generate a snippet from this checkout. It includes absolute paths to Node and the server.
 
 ```sh
-node bin/local-indexer.js print-mcp-config
+node --no-warnings bin/local-indexer.js print-mcp-config --format json
+node --no-warnings bin/local-indexer.js print-mcp-config --format toml
 ```
 
-The server watches configured sources and runs an incremental catch-up on startup. Add `--no-watch` to the generated server arguments to use manual indexing.
+- **Claude Code** — add the JSON entry to your project's `.mcp.json`, or pass the generated command and arguments after `claude mcp add --transport stdio local-indexer --`. Run `claude mcp get local-indexer` to check the connection. [Claude Code MCP setup](https://code.claude.com/docs/en/mcp)
+- **Antigravity** — merge the JSON entry into `~/.gemini/config/mcp_config.json` or the workspace's `.agents/mcp_config.json`. The IDE's MCP Servers menu provides access to the raw configuration. [Antigravity MCP setup](https://antigravity.google/docs/cli/mcp/)
+- **Codex** — add the TOML block to `~/.codex/config.toml`.
+- **Other MCP clients** — use the generated command and arguments in your client's stdio server configuration.
+
+Pass `--config /absolute/path/to/config.json` to `print-mcp-config` to bind a server to a specific config. Give each independent collection a separate `dbPath`. Restart the MCP server after editing its index configuration.
+
+The server watches configured sources, catches up on startup, and checks for missed changes every five minutes by default. Set `reconcileMs` to change that interval or to `0` to disable periodic checks. Add `--no-watch` to the generated server arguments to use manual indexing.
 
 | Tool | Purpose |
 | --- | --- |
@@ -47,9 +55,55 @@ The server watches configured sources and runs an incremental catch-up on startu
 | `get_source` | Get the indexed text of a source by ID |
 | `list_recent` | List recently updated sources |
 | `index_status` | Show index counts, the embedder, and configured watch paths |
+| `index_doctor` | Report index coverage, scan issues, and suggested inputs |
 | `reindex_now` | Index all or selected sources. Use `full: true` to re-embed existing sources |
 
 The server also exposes `local-indexer://stats` and `local-indexer://source/{sourceId}` as MCP resources.
+
+### Search conversation history
+
+Run `npm run doctor` or call `index_doctor` to find existing transcript paths. Enable the collector in your config and select the files or directories you want to index.
+
+```json
+{
+  "apps": {
+    "conversations": {
+      "enabled": true,
+      "inputs": [
+        { "format": "codex", "path": "~/.codex/sessions" },
+        { "format": "claude-code", "path": "~/.claude/projects" },
+        { "format": "antigravity", "path": "~/agent-exports/antigravity" },
+        { "format": "portable", "path": "~/agent-exports/portable" }
+      ]
+    }
+  }
+}
+```
+
+Keep the entries for the inputs you use. Codex and Claude Code read native JSONL transcripts. You can include Codex's `archived_sessions` as a second input. Claude Code exposes the exact transcript path in its hooks. [Claude Code hooks reference](https://code.claude.com/docs/en/hooks)
+
+For Antigravity CLI, save output from `agy -p "your prompt" --output-format json` or `--output-format stream-json` to a `.json` or `.jsonl` file per conversation. The adapter indexes final responses from those exports. To include prompts or import Antigravity IDE conversations, save the messages as portable JSON. [Antigravity headless mode](https://antigravity.google/docs/cli/headless/)
+
+Any other harness can emit one portable `.json` file per conversation. Set a stable `id` within each harness. The project, title, and message timestamps are optional.
+
+```json
+{
+  "id": "deployment-42",
+  "harness": "example-agent",
+  "project": "payments",
+  "title": "Deployment decision",
+  "messages": [
+    { "role": "user", "text": "How should we deploy the worker?" },
+    { "role": "assistant", "text": "Deploy the worker after the database migration.", "timestamp": "2026-12-14T10:00:00Z" }
+  ]
+}
+```
+
+Run `node bin/local-indexer.js index --app conversations` or call `reindex_now`. Search with `apps: ["conversations"]` and optionally a harness or project in `tags`. Results include the excerpt, transcript path, original thread ID, project when available, and timestamps. The adapters select visible messages or final response text and redact some common credential patterns. Review the transcript paths before enabling them because connected clients can retrieve indexed conversation text.
+
+### Diagnose empty or stale results
+
+Empty searches distinguish an empty index, an app filter with zero indexed sources, unavailable vectors for the configured model, and a query with zero matches. `index_doctor` reports coverage, scan errors, and missing or unreadable inputs. If a configured input is unavailable or a scan reports an error, the collector preserves previously indexed sources and retries through the watcher or the next `reindex_now`. Retained content reflects the last successful read.
 
 ## Configuration
 
@@ -71,11 +125,11 @@ Each app integration is off by default and expects that app's file layout or dat
 
 TIL can also fetch learnings through its remote API when you set `til.syncRemote` to `true` and provide `til.cliConfigPath`, for example `~/.config/til/config.json`.
 
-Existing config files keep any explicit settings. If you previously relied on the built-in app paths, set the paths and enable those collectors before the next index run. Indexing prunes sources from disabled collectors and sources removed from configured paths.
+Existing config files keep any explicit settings. If you previously relied on built-in app paths, set the paths and enable those collectors before the next index run. Indexing prunes deleted sources after a successful scan and prunes disabled collectors when a config file is present. To remove a conversation collection, disable it and run `reindex_now`.
 
 ## How it works
 
-local-indexer chunks documents, hashes their content to skip unchanged sources, and stores text and embeddings in SQLite. Hybrid search uses reciprocal rank fusion to combine FTS5 BM25 ranks with cosine-similarity ranks. Chokidar watches configured paths and SQLite WAL sidecars. Changing the embedding model rebuilds the index.
+local-indexer chunks documents, hashes their content to skip unchanged sources, and stores text and embeddings in SQLite. Hybrid search uses reciprocal rank fusion to combine FTS5 BM25 ranks with cosine-similarity ranks. Chokidar watches configured paths and SQLite WAL sidecars. Changing the embedding model refreshes vectors as sources become available. Keyword search can still retrieve retained text while vectors are being refreshed.
 
 Run the test suite with `npm test`.
 

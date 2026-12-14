@@ -19,6 +19,7 @@ export function defaultConfig() {
     chunkSize: 900,
     chunkOverlap: 140,
     debounceMs: 750,
+    reconcileMs: 300_000,
     apps: {
       audioCapture: {
         enabled: false,
@@ -47,6 +48,10 @@ export function defaultConfig() {
         enabled: true,
         paths: [],
         extensions: ['.md', '.txt', '.json']
+      },
+      conversations: {
+        enabled: false,
+        inputs: []
       }
     }
   };
@@ -71,11 +76,12 @@ export function loadConfig(configPath = process.env.LOCAL_INDEXER_CONFIG || DEFA
   const defaults = defaultConfig();
   const resolvedConfigPath = expandHome(configPath);
   let loaded = {};
-  if (resolvedConfigPath && existsSync(resolvedConfigPath)) {
+  const configFileFound = Boolean(resolvedConfigPath && existsSync(resolvedConfigPath));
+  if (configFileFound) {
     try {
       loaded = JSON.parse(readFileSync(resolvedConfigPath, 'utf-8'));
     } catch (err) {
-      console.error(`[local-indexer] Failed to parse config at ${resolvedConfigPath}: ${err.message}`);
+      throw new Error(`Cannot load config at ${resolvedConfigPath}: ${err.message}`, { cause: err });
     }
   }
   const cfg = mergeDeep(defaults, loaded);
@@ -88,6 +94,18 @@ export function loadConfig(configPath = process.env.LOCAL_INDEXER_CONFIG || DEFA
   cfg.apps.til.cliConfigPath = expandHome(cfg.apps.til.cliConfigPath);
   cfg.apps.typingPall.dbPath = expandHome(cfg.apps.typingPall.dbPath);
   cfg.apps.files.paths = (cfg.apps.files.paths || []).map(expandHome);
+  const conversations = cfg.apps.conversations;
+  if (typeof conversations?.enabled !== 'boolean' || !Array.isArray(conversations.inputs)) {
+    throw new Error('Expected apps.conversations.enabled to be a boolean and inputs to be an array');
+  }
+  if (conversations.inputs.some((input) => typeof input?.path !== 'string' || !input.path.trim())) {
+    throw new Error('Each conversation input requires a non-empty path');
+  }
+  conversations.inputs = conversations.inputs.map((input) => ({
+    ...input,
+    path: expandHome(input.path)
+  }));
+  cfg.configFileFound = configFileFound;
   return cfg;
 }
 
